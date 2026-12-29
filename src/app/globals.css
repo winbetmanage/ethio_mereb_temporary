@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---------------------------------------------------------------------------
+ * Ethiomereb design tokens (raw RGB channels for Tailwind opacity modifiers)
+ * Keep in sync with src/config/marketplace.ts → MARKETPLACE_RULES.brand.colors
+ * ------------------------------------------------------------------------- */
+:root {
+  --em-primary: 5 150 105; /* #059669 */
+  --em-primary-dark: 4 120 87; /* #047857 */
+  --em-primary-light: 209 250 229; /* #d1fae5 */
+  --em-primary-foreground: 255 255 255;
+  --em-accent: 245 158 11; /* #f59e0b */
+  --em-accent-dark: 180 83 9; /* readable amber text on light backgrounds */
+  --em-accent-soft: 254 243 199;
+  --em-danger: 220 38 38; /* #dc2626 */
+  --em-danger-soft: 254 226 226;
+  --em-gold: 212 160 23; /* #d4a017 (brand logo gold) */
+  --em-gold-deep: 163 121 5; /* readable gold for text on light surfaces */
+  --em-gold-soft: 252 240 199;
+  --em-surface: 248 250 249;
+  --em-surface-muted: 241 245 244;
+  --em-ink: 15 23 42;
+  --em-ink-muted: 71 85 105;
+  --em-ink-faint: 148 163 184;
+  --em-border: 226 232 240;
+
+  /* Taken from the woven-bag logo (public/images/logo.png) */
+  --em-forest: 4 56 39; /* deep green field the ribbons sit on */
+  --em-sun: 255 230 0; /* yellow ribbon */
+  --em-ribbon-green: 0 166 81;
+  --em-ribbon-red: 237 28 36;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+    scroll-padding-top: 6rem; /* keep headings clear of the sticky top bar */
+  }
+
+  body {
+    @apply bg-surface text-ink antialiased;
+  }
+
+  ::selection {
+    background-color: rgb(var(--em-primary) / 0.18);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display tracking-tight text-ink;
+  }
+
+  /* Remove the number-input spinners for money/quantity fields */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
+
+@layer components {
+  /* Accessible focus ring used on every interactive element */
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white;
+  }
+
+  .em-card {
+    @apply rounded-2xl border border-line bg-white shadow-card;
+  }
+
+  .em-card-muted {
+    @apply rounded-2xl border border-line bg-surface-muted/60;
+  }
+
+  .em-label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+
+  .em-input {
+    @apply h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink shadow-sm placeholder:text-ink-faint transition focus-visible:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-muted;
+  }
+
+  .em-textarea {
+    @apply w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm leading-6 text-ink shadow-sm placeholder:text-ink-faint transition focus-visible:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-muted;
+  }
+
+  .em-select {
+    @apply h-11 w-full appearance-none rounded-xl border border-line bg-white px-3.5 pr-9 text-sm text-ink shadow-sm transition focus-visible:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-muted;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+  }
+
+  .em-link {
+    @apply rounded font-medium text-brand-dark underline-offset-4 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2;
+  }
+
+  .em-eyebrow {
+    @apply text-xs font-semibold uppercase tracking-[0.14em] text-brand-dark;
+  }
+
+  .em-section-title {
+    @apply text-xl font-bold tracking-tight text-ink sm:text-2xl;
+  }
+
+  .em-field-error {
+    @apply mt-1.5 text-xs font-medium text-danger;
+  }
+
+  .em-field-hint {
+    @apply mt-1.5 text-xs text-ink-muted;
+  }
+
+  /* Long-form policy / legal copy */
+  .em-prose {
+    @apply text-[15px] leading-7 text-ink-muted;
+  }
+  .em-prose > * + * {
+    @apply mt-4;
+  }
+  .em-prose h2 {
+    @apply mt-9 text-lg font-bold text-ink sm:text-xl;
+  }
+  .em-prose h3 {
+    @apply mt-6 text-base font-semibold text-ink;
+  }
+  .em-prose ul {
+    @apply list-disc space-y-2 pl-5;
+  }
+  .em-prose ol {
+    @apply list-decimal space-y-2 pl-5;
+  }
+  .em-prose a {
+    @apply rounded font-medium text-brand-dark underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2;
+  }
+  .em-prose strong {
+    @apply font-semibold text-ink;
+  }
+
+  /* Subtle dotted background for hero areas */
+  .em-bg-grid {
+    background-image:
+      radial-gradient(rgb(var(--em-primary) / 0.14) 1px, transparent 1px),
+      radial-gradient(rgb(var(--em-primary) / 0.08) 1px, transparent 1px);
+    background-size: 28px 28px, 28px 28px;
+    background-position: 0 0, 14px 14px;
+  }
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Torn lower edge, like a till receipt */
+  .receipt-edge {
+    --tooth: 14px;
+    mask:
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / calc(2 * var(--tooth)) var(--tooth) repeat-x,
+      linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Vertical rhythm for storefront pages that sit under the sticky header */
+  .em-page {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+}

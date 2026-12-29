@@ -1,0 +1,915 @@
+// Ethiomereb — Prisma schema (MySQL)
+// -----------------------------------------------------------------------------
+// Domain map:
+//   Identity      : User, SellerProfile, KycSubmission
+//   Catalog       : Category, Product, ProductImage, ProductFile
+//   Shopping      : CartItem, WishlistItem, Order, OrderItem, OrderItemDeliverable
+//   Money & Trust : Payment, Escrow, SellerLedgerEntry, Payout, Dispute, Review, Report
+//   Platform      : PlatformConfig, AuditLog, OrderEvent, FileAsset, DownloadLog,
+//                   PaymentWebhookEvent (future automated payment providers)
+//
+// Money is ALWAYS Decimal(12, 2) in ETB. Services compute money with decimal.js and
+// persist fixed-precision strings/Decimals — never JS floating point.
+// Business rules (commission, thresholds, windows) live in src/config/marketplace.ts.
+// -----------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+// Future-proofing: Ethiomereb Plus / Pro memberships (feature-flagged off in MVP).
+enum MembershipTier {
+  FREE
+  PLUS
+  PRO
+}
+
+enum SellerStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum KycStatus {
+  NOT_REQUIRED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum ProductType {
+  DIGITAL_DOWNLOAD
+  SERVICE_PACK
+  WEBSITE_PACK
+  PREORDER
+}
+
+enum ProductStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  CHANGES_REQUESTED
+  ARCHIVED
+  SUSPENDED
+}
+
+enum FilePurpose {
+  PAYMENT_RECEIPT
+  PRODUCT_FILE
+  KYC_DOCUMENT
+  ORDER_DELIVERABLE
+  DISPUTE_EVIDENCE
+}
+
+enum OrderStatus {
+  AWAITING_PAYMENT
+  PAYMENT_UNDER_REVIEW
+  PAID_IN_ESCROW
+  DELIVERED
+  COMPLETED
+  DISPUTED
+  REFUNDED
+  PAYMENT_REJECTED
+  CANCELLED
+}
+
+// Manual methods are the MVP. CHAPA / STRIPE / TELEBIRR_AUTO are reserved for the
+// future automated webhook flow (see /api/webhooks/payments and feature flags).
+enum PaymentMethod {
+  TELEBIRR
+  CBE_BIRR
+  BANK_TRANSFER
+  CHAPA
+  STRIPE
+  TELEBIRR_AUTO
+  MPESA
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum EscrowStatus {
+  HELD
+  RELEASED
+  REFUNDED
+  FROZEN
+}
+
+enum EscrowReleaseMode {
+  BUYER_CONFIRMED
+  AUTO_DUE
+  ADMIN_MANUAL
+  DISPUTE_RESOLUTION
+}
+
+enum OrderEventType {
+  ORDER_PLACED
+  PAYMENT_PROOF_SUBMITTED
+  PAYMENT_APPROVED
+  PAYMENT_REJECTED
+  ITEM_DELIVERED
+  ORDER_DELIVERED
+  ORDER_CONFIRMED
+  ESCROW_RELEASED
+  DISPUTE_OPENED
+  DISPUTE_RESOLVED
+  ORDER_REFUNDED
+  ORDER_CANCELLED
+}
+
+enum DisputeReason {
+  ITEM_NOT_DELIVERED
+  NOT_AS_DESCRIBED
+  UNAUTHORIZED_OR_DUPLICATE_PAYMENT
+  SERVICE_INCOMPLETE
+  OTHER
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_REFUND_BUYER
+  RESOLVED_RELEASE_SELLER
+}
+
+enum PayoutStatus {
+  REQUESTED
+  APPROVED
+  PAID
+  REJECTED
+}
+
+enum SellerLedgerEntryType {
+  ESCROW_HOLD
+  ESCROW_RELEASED
+  ESCROW_REFUNDED
+  PAYOUT_REQUESTED
+  PAYOUT_PAID
+  PAYOUT_REJECTED
+  ADJUSTMENT
+}
+
+// Future-proofing: print-on-demand fulfilment status (feature-flagged off in MVP).
+enum PrintOnDemandStatus {
+  NOT_APPLICABLE
+  PENDING
+  IN_PRODUCTION
+  SHIPPED
+  DELIVERED
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique @db.VarChar(191)
+  passwordHash  String       @db.VarChar(255)
+  name          String       @db.VarChar(120)
+  phone         String?      @db.VarChar(32)
+  role          UserRole     @default(BUYER)
+  status        UserStatus   @default(ACTIVE)
+  // i18n extension point: BCP-47-ish short code, one of SUPPORTED_LOCALES ("en" | "am" | "om" | "ti").
+  locale        String       @default("en") @db.VarChar(8)
+  avatarUrl     String?      @db.VarChar(1000)
+  // Membership extension point (Ethiomereb Plus / Pro) — not enforced in MVP.
+  membershipTier        MembershipTier @default(FREE)
+  membershipExpiresAt   DateTime?
+  lastLoginAt   DateTime?
+  // Login lock: see src/server/services/login.service.ts
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  sellerProfile       SellerProfile?
+  cartItems           CartItem[]
+  wishlistItems       WishlistItem[]
+  orders              Order[]                @relation("OrderBuyer")
+  paymentsReviewed    Payment[]              @relation("PaymentReviewer")
+  kycReviews          KycSubmission[]        @relation("KycReviewer")
+  filesUploaded       FileAsset[]            @relation("FileUploader")
+  deliverablesAdded   OrderItemDeliverable[] @relation("DeliverableUploader")
+  productsReviewed    Product[]              @relation("ProductReviewer")
+  orderEvents         OrderEvent[]
+  disputesRaised      Dispute[]              @relation("DisputeRaiser")
+  disputesResolved    Dispute[]              @relation("DisputeResolver")
+  reviewsWritten      Review[]               @relation("ReviewBuyer")
+  productComments     ProductComment[]
+  reportsFiled        Report[]               @relation("ReportReporter")
+  reportsAgainst      Report[]               @relation("ReportedUser")
+  reportsReviewed     Report[]               @relation("ReportReviewer")
+  payoutsReviewed     Payout[]               @relation("PayoutReviewer")
+  escrowsReleased     Escrow[]               @relation("EscrowReleaser")
+  escrowsRefunded     Escrow[]               @relation("EscrowRefunder")
+  auditLogs           AuditLog[]
+  downloadLogs        DownloadLog[]
+  notifications       Notification[]
+
+  @@index([role, status])
+  @@index([createdAt])
+}
+
+model SellerProfile {
+  id                    String       @id @default(cuid())
+  userId                String       @unique
+  storeName             String       @db.VarChar(120)
+  slug                  String       @unique @db.VarChar(160)
+  tagline               String?      @db.VarChar(180)
+  bio                   String?      @db.Text
+  logoUrl               String?      @db.VarChar(1000)
+  phone                 String?      @db.VarChar(32)
+  region                String?      @db.VarChar(80)
+  city                  String?      @db.VarChar(80)
+  status                SellerStatus @default(PENDING)
+  rejectionReason       String?      @db.Text
+  // New-seller 8% commission window is derived from approvedAt (90 days) — see config.
+  approvedAt            DateTime?
+  // Running balances (ETB). escrowPendingBalance = seller earnings held in escrow;
+  // availableBalance = released earnings that can be withdrawn.
+  escrowPendingBalance  Decimal      @default(0) @db.Decimal(12, 2)
+  availableBalance      Decimal      @default(0) @db.Decimal(12, 2)
+  // Gross value of completed (escrow-released) sales — drives the KYC trigger.
+  lifetimeSalesEtb      Decimal      @default(0) @db.Decimal(12, 2)
+  completedSalesCount   Int          @default(0)
+  ratingAvg             Decimal      @default(0) @db.Decimal(3, 2)
+  ratingCount           Int          @default(0)
+  kycStatus             KycStatus    @default(NOT_REQUIRED)
+  kycVerifiedAt         DateTime?
+  // Where the seller is paid. payoutMethod is a name from the admin's list of account types.
+  payoutMethod          String?      @db.VarChar(60)
+  payoutAccountName     String?      @db.VarChar(160)
+  payoutAccountNumber   String?      @db.VarChar(64)
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  products       Product[]
+  orderItems     OrderItem[]
+  payouts        Payout[]
+  ledgerEntries  SellerLedgerEntry[]
+  kycSubmissions KycSubmission[]
+  reviews        Review[]
+
+  @@index([status])
+  @@index([slug])
+  @@index([kycStatus])
+}
+
+model KycSubmission {
+  id                    String    @id @default(cuid())
+  sellerId              String
+  legalName             String    @db.VarChar(160)
+  idType                String    @db.VarChar(40)
+  idNumber              String    @db.VarChar(80)
+  documentFileId        String
+  businessLicenseFileId String?
+  status                KycStatus @default(PENDING)
+  reviewNotes           String?   @db.Text
+  reviewedById          String?
+  reviewedAt            DateTime?
+  submittedAt           DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  seller              SellerProfile @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  documentFile        FileAsset     @relation("KycPrimaryDocument", fields: [documentFileId], references: [id])
+  businessLicenseFile FileAsset?    @relation("KycBusinessLicense", fields: [businessLicenseFileId], references: [id])
+  reviewedBy          User?         @relation("KycReviewer", fields: [reviewedById], references: [id])
+
+  @@index([sellerId, submittedAt])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Files (private object storage registry; access is resolved in /api/downloads/[fileId])
+// ---------------------------------------------------------------------------
+
+model FileAsset {
+  id           String      @id @default(cuid())
+  key          String      @unique @db.VarChar(191)
+  fileName     String      @db.VarChar(255)
+  mimeType     String      @db.VarChar(120)
+  sizeBytes    Int
+  purpose      FilePurpose
+  uploadedById String?
+  createdAt    DateTime    @default(now())
+
+  uploadedBy          User?                  @relation("FileUploader", fields: [uploadedById], references: [id])
+  productFile         ProductFile?
+  deliverables        OrderItemDeliverable[]
+  payments            Payment[]
+  kycDocuments        KycSubmission[]        @relation("KycPrimaryDocument")
+  kycBusinessLicenses KycSubmission[]        @relation("KycBusinessLicense")
+  disputes            Dispute[]
+  downloadLogs        DownloadLog[]
+
+  @@index([purpose, createdAt])
+  @@index([uploadedById])
+}
+
+model DownloadLog {
+  id          String   @id @default(cuid())
+  fileId      String
+  userId      String
+  orderItemId String?
+  ipAddress   String?  @db.VarChar(64)
+  userAgent   String?  @db.VarChar(500)
+  createdAt   DateTime @default(now())
+
+  file      FileAsset  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id])
+  orderItem OrderItem? @relation(fields: [orderItemId], references: [id])
+
+  @@index([fileId, createdAt])
+  @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @db.VarChar(120)
+  slug        String   @unique @db.VarChar(140)
+  description String?  @db.VarChar(400)
+  icon        String?  @db.VarChar(60)
+  sortOrder   Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products Product[]
+
+  @@index([isActive, sortOrder])
+}
+
+model Product {
+  id               String        @id @default(cuid())
+  sellerId         String
+  categoryId       String
+  type             ProductType
+  title            String        @db.VarChar(160)
+  slug             String        @unique @db.VarChar(180)
+  shortDescription String?       @db.VarChar(300)
+  description      String        @db.LongText
+  price            Decimal       @db.Decimal(12, 2)
+  compareAtPrice   Decimal?      @db.Decimal(12, 2)
+  currency         String        @default("ETB") @db.VarChar(3)
+  status           ProductStatus @default(DRAFT)
+  isFeatured       Boolean       @default(false)
+
+  // Conditional scope fields — required for SERVICE_PACK / WEBSITE_PACK / PREORDER.
+  deliveryDays        Int?
+  revisionsIncluded   Int?
+  scopeSummary        String?  @db.Text
+  deliverables        Json?
+  buyerRequirements   String?  @db.Text
+  supportPeriodDays   Int?
+  websitePages        Int?
+  websiteFeatures     Json?
+  preorderReleaseDate DateTime?
+
+  // Moderation trail
+  submittedAt   DateTime?
+  reviewedById  String?
+  reviewedAt    DateTime?
+  reviewNotes   String?  @db.Text
+  publishedAt   DateTime?
+
+  // Denormalised aggregates (maintained by services)
+  salesCount  Int      @default(0)
+  ratingAvg   Decimal  @default(0) @db.Decimal(3, 2)
+  ratingCount Int      @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  seller      SellerProfile  @relation(fields: [sellerId], references: [id])
+  category    Category       @relation(fields: [categoryId], references: [id])
+  reviewedBy  User?          @relation("ProductReviewer", fields: [reviewedById], references: [id])
+  images      ProductImage[]
+  files       ProductFile[]
+  cartItems   CartItem[]
+  wishlistItems WishlistItem[]
+  orderItems  OrderItem[]
+  reviews     Review[]
+  comments    ProductComment[]
+  reports     Report[]
+
+  @@index([status, categoryId])
+  @@index([status, type])
+  @@index([sellerId, status])
+  @@index([isFeatured, status])
+  @@index([createdAt])
+}
+
+model ProductImage {
+  id        String   @id @default(cuid())
+  productId String
+  url       String   @db.VarChar(1000)
+  alt       String?  @db.VarChar(180)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+}
+
+model ProductFile {
+  id        String   @id @default(cuid())
+  productId String
+  fileId    String   @unique
+  title     String   @db.VarChar(160)
+  version   Int      @default(1)
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  product Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  file    FileAsset @relation(fields: [fileId], references: [id])
+
+  @@index([productId])
+}
+
+// ---------------------------------------------------------------------------
+// Shopping
+// ---------------------------------------------------------------------------
+
+model CartItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([userId])
+}
+
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([userId])
+}
+
+model Order {
+  id                String      @id @default(cuid())
+  orderNumber       String      @unique @db.VarChar(32)
+  buyerId           String
+  status            OrderStatus @default(AWAITING_PAYMENT)
+  currency          String      @default("ETB") @db.VarChar(3)
+  subtotal          Decimal     @db.Decimal(12, 2)
+  discountTotal     Decimal     @default(0) @db.Decimal(12, 2)
+  total             Decimal     @db.Decimal(12, 2)
+  platformFeeTotal  Decimal     @default(0) @db.Decimal(12, 2)
+  sellerEarningTotal Decimal    @default(0) @db.Decimal(12, 2)
+  paymentMethod     PaymentMethod?
+  buyerNote         String?     @db.VarChar(500)
+  buyerPhone        String?     @db.VarChar(32)
+
+  placedAt    DateTime  @default(now())
+  paidAt      DateTime?
+  deliveredAt DateTime?
+  confirmedAt DateTime?
+  cancelledAt DateTime?
+  refundedAt  DateTime?
+  // Mirror of Escrow.releaseDueAt for fast eligibility queries.
+  escrowReleaseAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  buyer            User             @relation("OrderBuyer", fields: [buyerId], references: [id])
+  items            OrderItem[]
+  payments         Payment[]
+  escrow           Escrow?
+  events           OrderEvent[]
+  dispute          Dispute?
+  reviews          Review[]
+  ledgerEntries    SellerLedgerEntry[]
+
+  @@index([buyerId, status])
+  @@index([status, escrowReleaseAt])
+  @@index([placedAt])
+}
+
+model OrderItem {
+  id                  String                @id @default(cuid())
+  orderId             String
+  productId           String
+  sellerId            String
+  titleSnapshot       String                @db.VarChar(160)
+  productTypeSnapshot ProductType
+  unitPrice           Decimal               @db.Decimal(12, 2)
+  quantity            Int                   @default(1)
+  lineTotal           Decimal               @db.Decimal(12, 2)
+  // Commission snapshot at purchase time (from the admin settings).
+  commissionRate      Decimal               @db.Decimal(5, 4)
+  platformFee         Decimal               @db.Decimal(12, 2)
+  sellerEarning       Decimal               @db.Decimal(12, 2)
+  // Set when digital delivery unlocks (payment approved) or the seller delivers a service.
+  deliveredAt         DateTime?
+  deliveryNote        String?               @db.Text
+  // Future-proofing: print-on-demand fulfilment placeholder.
+  printOnDemandStatus PrintOnDemandStatus    @default(NOT_APPLICABLE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order        Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product      Product               @relation(fields: [productId], references: [id])
+  seller       SellerProfile         @relation(fields: [sellerId], references: [id])
+  deliverables OrderItemDeliverable[]
+  review       Review?
+  ledgerEntries SellerLedgerEntry[]
+  downloadLogs DownloadLog[]
+
+  @@unique([orderId, productId])
+  @@index([sellerId, deliveredAt])
+}
+
+model OrderItemDeliverable {
+  id           String   @id @default(cuid())
+  orderItemId  String
+  fileId       String
+  note         String?  @db.VarChar(400)
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  orderItem  OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  file       FileAsset @relation(fields: [fileId], references: [id])
+  uploadedBy User      @relation("DeliverableUploader", fields: [uploadedById], references: [id])
+
+  @@index([orderItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Payments, Escrow & Payouts
+// ---------------------------------------------------------------------------
+
+model Payment {
+  id               String        @id @default(cuid())
+  orderId          String
+  attemptNumber    Int           @default(1)
+  method           PaymentMethod
+  amount           Decimal       @db.Decimal(12, 2)
+  currency         String        @default("ETB") @db.VarChar(3)
+  // At least one of transactionRef and receiptFileId is always set.
+  transactionRef   String?       @db.VarChar(120)
+  payerName        String?       @db.VarChar(160)
+  payerPhone       String?       @db.VarChar(32)
+  paidAt           DateTime?
+  receiptFileId    String?
+  // The account the buyer was told to pay, copied so later edits never change history.
+  accountId        String?
+  accountProvider  String?       @db.VarChar(60)
+  accountName      String?       @db.VarChar(160)
+  accountNumber    String?       @db.VarChar(64)
+  // Set once an admin has looked at it; null = unread notification.
+  seenAt           DateTime?
+  status           PaymentStatus @default(PENDING)
+  reviewerId       String?
+  reviewedAt       DateTime?
+  rejectionReason  String?       @db.Text
+  // Reserved for automated providers (webhooks): provider transaction id + raw payload.
+  providerPaymentId String?      @db.VarChar(191)
+  providerPayload   Json?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  receiptFile FileAsset? @relation(fields: [receiptFileId], references: [id], onDelete: Restrict)
+  account     PaymentAccount? @relation(fields: [accountId], references: [id])
+  reviewer    User?     @relation("PaymentReviewer", fields: [reviewerId], references: [id])
+
+  @@unique([orderId, attemptNumber])
+  @@index([status, createdAt])
+  @@index([transactionRef])
+}
+
+/// Company accounts buyers send money to. Managed by admins.
+model PaymentAccount {
+  id            String   @id @default(cuid())
+  /// Telebirr, M-Pesa, CBE, Awash Bank, …
+  provider      String   @db.VarChar(60)
+  accountName   String   @db.VarChar(160)
+  accountNumber String   @db.VarChar(64)
+  /// Buyers only see visible accounts.
+  isVisible     Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  payments Payment[]
+
+  @@index([isVisible, createdAt])
+}
+
+model Escrow {
+  id            String             @id @default(cuid())
+  orderId       String             @unique
+  amount        Decimal            @db.Decimal(12, 2)
+  currency      String             @default("ETB") @db.VarChar(3)
+  status        EscrowStatus       @default(HELD)
+  heldAt        DateTime           @default(now())
+  // Set when the whole order is delivered: delivery time + the admin's escrow hours.
+  releaseDueAt  DateTime?
+  releasedAt    DateTime?
+  refundedAt    DateTime?
+  frozenAt      DateTime?
+  freezeReason  String?            @db.Text
+  releaseMode   EscrowReleaseMode?
+  releasedById  String?
+  refundedById  String?
+  notes         String?            @db.Text
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  order      Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  releasedBy User? @relation("EscrowReleaser", fields: [releasedById], references: [id])
+  refundedBy User? @relation("EscrowRefunder", fields: [refundedById], references: [id])
+
+  @@index([status, releaseDueAt])
+}
+
+model SellerLedgerEntry {
+  id             String                @id @default(cuid())
+  sellerId       String
+  type           SellerLedgerEntryType
+  // Signed movement of total seller funds held by the platform (pending + available).
+  amount         Decimal               @db.Decimal(12, 2)
+  // Balance snapshots after this entry was applied (for reconciliation & audit).
+  pendingAfter   Decimal               @db.Decimal(12, 2)
+  availableAfter Decimal               @db.Decimal(12, 2)
+  orderId        String?
+  orderItemId    String?
+  payoutId       String?
+  note           String?               @db.VarChar(300)
+  createdAt      DateTime              @default(now())
+
+  seller    SellerProfile @relation(fields: [sellerId], references: [id])
+  order     Order?        @relation(fields: [orderId], references: [id])
+  orderItem OrderItem?    @relation(fields: [orderItemId], references: [id])
+  payout    Payout?       @relation(fields: [payoutId], references: [id])
+
+  @@index([sellerId, createdAt])
+  @@index([orderId])
+}
+
+model Payout {
+  id              String       @id @default(cuid())
+  payoutNumber    String       @unique @db.VarChar(32)
+  sellerId        String
+  amount          Decimal      @db.Decimal(12, 2)
+  currency        String       @default("ETB") @db.VarChar(3)
+  status          PayoutStatus @default(REQUESTED)
+  // Account type at the time of the request, e.g. "Telebirr".
+  method          String       @db.VarChar(60)
+  accountName     String       @db.VarChar(160)
+  accountNumber   String       @db.VarChar(64)
+  sellerNote      String?      @db.VarChar(400)
+  adminNote       String?      @db.Text
+  rejectionReason String?      @db.Text
+  payoutReference String?      @db.VarChar(120)
+  periodStart     DateTime?
+  periodEnd       DateTime?
+  requestedAt     DateTime     @default(now())
+  reviewedById    String?
+  reviewedAt      DateTime?
+  paidAt          DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  seller       SellerProfile       @relation(fields: [sellerId], references: [id])
+  reviewedBy   User?               @relation("PayoutReviewer", fields: [reviewedById], references: [id])
+  ledgerEntries SellerLedgerEntry[]
+
+  @@index([sellerId, status])
+  @@index([status, requestedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Trust & Moderation
+// ---------------------------------------------------------------------------
+
+model Dispute {
+  id             String        @id @default(cuid())
+  orderId        String        @unique
+  raisedById     String
+  reason         DisputeReason
+  description    String        @db.Text
+  // Phone number or email where the admin can reach the buyer.
+  contact        String        @db.VarChar(160)
+  evidenceFileId String?
+  status         DisputeStatus @default(OPEN)
+  resolutionNotes String?      @db.Text
+  resolvedById   String?
+  resolvedAt     DateTime?
+  // When an admin first saw this request (null = unread in the bell).
+  seenAt         DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  order        Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  raisedBy     User      @relation("DisputeRaiser", fields: [raisedById], references: [id])
+  evidenceFile FileAsset? @relation(fields: [evidenceFileId], references: [id])
+  resolvedBy   User?     @relation("DisputeResolver", fields: [resolvedById], references: [id])
+
+  @@index([status, createdAt])
+}
+
+model Review {
+  id             String   @id @default(cuid())
+  orderItemId    String   @unique
+  orderId        String
+  productId      String
+  buyerId        String
+  sellerId       String
+  rating         Int      @db.TinyInt
+  title          String?  @db.VarChar(140)
+  comment        String?  @db.Text
+  sellerReply    String?  @db.Text
+  sellerRepliedAt DateTime?
+  isPublished    Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  orderItem OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  buyer     User          @relation("ReviewBuyer", fields: [buyerId], references: [id])
+  seller    SellerProfile @relation(fields: [sellerId], references: [id])
+
+  @@index([productId, isPublished])
+  @@index([sellerId, isPublished])
+  @@index([buyerId])
+}
+
+/// Public comment on a product's page. Any signed-in user can write one;
+/// only its writer or an admin can delete it.
+model ProductComment {
+  id        String   @id @default(cuid())
+  productId String
+  userId    String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model Report {
+  id              String       @id @default(cuid())
+  reporterId      String
+  productId       String?
+  reportedUserId  String?
+  reason          String       @db.VarChar(160)
+  details         String       @db.Text
+  status          ReportStatus @default(OPEN)
+  resolutionNotes String?      @db.Text
+  reviewedById    String?
+  reviewedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  reporter     User     @relation("ReportReporter", fields: [reporterId], references: [id])
+  product      Product? @relation(fields: [productId], references: [id])
+  reportedUser User?    @relation("ReportedUser", fields: [reportedUserId], references: [id])
+  reviewedBy   User?    @relation("ReportReviewer", fields: [reviewedById], references: [id])
+
+  @@index([status, createdAt])
+  @@index([productId])
+}
+
+// ---------------------------------------------------------------------------
+// Platform
+// ---------------------------------------------------------------------------
+
+/// Key/value settings editable by admins (payment instructions, support contacts, …).
+/// Messages in the bell of a dashboard. Written in the same transaction as the event.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  title     String    @db.VarChar(160)
+  body      String    @db.VarChar(400)
+  href      String    @db.VarChar(200)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+model PlatformConfig {
+  key         String   @id @db.VarChar(120)
+  value       Json
+  description String?  @db.VarChar(300)
+  isPublic    Boolean  @default(false)
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}
+
+/// Append-only audit trail. Services only ever INSERT into this table.
+model AuditLog {
+  id         String    @id @default(cuid())
+  actorId    String?
+  actorRole  UserRole?
+  action     String    @db.VarChar(100)
+  entityType String    @db.VarChar(60)
+  entityId   String?   @db.VarChar(191)
+  summary    String    @db.VarChar(500)
+  metadata   Json?
+  ipAddress  String?   @db.VarChar(64)
+  userAgent  String?   @db.VarChar(500)
+  createdAt  DateTime  @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+}
+
+/// Human-readable timeline attached to an order (escrow stepper / audit view).
+model OrderEvent {
+  id        String         @id @default(cuid())
+  orderId   String
+  type      OrderEventType
+  message   String         @db.VarChar(500)
+  actorId   String?
+  metadata  Json?
+  createdAt DateTime       @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([orderId, createdAt])
+}
+
+/// Reserved for automated payment webhooks (Chapa / Telebirr / Stripe).
+/// Stores raw provider events idempotently before they are processed.
+model PaymentWebhookEvent {
+  id             String    @id @default(cuid())
+  provider       String    @db.VarChar(40)
+  eventId        String    @db.VarChar(191)
+  eventType      String?   @db.VarChar(120)
+  payload        Json
+  signatureValid Boolean   @default(false)
+  status         String    @default("RECEIVED") @db.VarChar(30)
+  error          String?   @db.Text
+  processedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([provider, eventId])
+  @@index([status, createdAt])
+}

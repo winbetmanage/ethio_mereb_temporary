@@ -1,0 +1,46 @@
+# ---------------------------------------------------------------------------
+# Ethiomereb — environment template (copy to .env.local / .env and fill in)
+# ---------------------------------------------------------------------------
+
+# --- App ---
+APP_URL="http://localhost:3000"
+
+# --- Database (MySQL 8+) ---
+# Create the database first, e.g.:
+#   CREATE DATABASE ethiomereb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+DATABASE_URL="mysql://ethiomereb:ethiomereb@localhost:3306/ethiomereb"
+
+# --- Auth ---
+# Generate with: openssl rand -base64 32   (or: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")
+AUTH_SECRET="replace-with-a-long-random-secret-at-least-32-chars"
+SESSION_COOKIE_NAME="ethiomereb_session"
+SESSION_TTL_DAYS="14"
+
+# --- Private object storage ---
+# STORAGE_DRIVER: "local" (default, streamed through /api/downloads/[fileId])
+#                 "s3"    (any S3-compatible store, served via short-lived presigned URLs)
+#   "vercel-blob" (private Vercel Blob store; needs BLOB_READ_WRITE_TOKEN)
+STORAGE_DRIVER="local"
+BLOB_READ_WRITE_TOKEN=""
+# Local driver directory, relative to the project root. NEVER place this inside public/.
+STORAGE_LOCAL_DIR=".storage/private"
+# Global hard limit for a single upload (per-purpose limits are enforced in /api/upload).
+STORAGE_MAX_UPLOAD_MB="200"
+
+# S3-compatible settings (required when STORAGE_DRIVER="s3")
+STORAGE_S3_ENDPOINT=""
+STORAGE_S3_REGION="auto"
+STORAGE_S3_BUCKET="ethiomereb-private"
+STORAGE_S3_ACCESS_KEY_ID=""
+STORAGE_S3_SECRET_ACCESS_KEY=""
+STORAGE_S3_FORCE_PATH_STYLE="false"
+STORAGE_SIGNED_URL_TTL_SECONDS="300"
+
+# --- Future automated payments (feature-flagged OFF in MVP) ---
+# Shared secret used to verify Chapa / Telebirr / Stripe webhook signatures once enabled.
+PAYMENT_WEBHOOK_SECRET="replace-with-a-webhook-signing-secret"
+
+# --- Seed (npm run db:seed) ---
+SEED_ADMIN_EMAIL="admin@ethiomereb.et"
+SEED_ADMIN_PASSWORD="ChangeMe!2026"
+SEED_ADMIN_NAME="Ethiomereb Admin"
