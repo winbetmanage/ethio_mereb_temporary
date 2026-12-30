@@ -1,3 +1,4 @@
+import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "@prisma/client";
 
 /**
@@ -7,49 +8,42 @@ import { PrismaClient } from "@prisma/client";
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 /**
- * The database is remote and limits connections per user, so open fewer of them
- * and wait longer for each. Values already in DATABASE_URL win.
+ * The database allows 30 connections for this user, shared by every running copy
+ * of the site. Vercel runs several copies and pauses idle ones, and a paused copy
+ * cannot close its connections. So each copy opens only a few, and on Vercel the
+ * database itself closes any that stay unused (wait_timeout).
  */
-function databaseUrl(): string | undefined {
+function createAdapter(): PrismaMariaDb {
   const raw = process.env.DATABASE_URL;
-  if (!raw || !URL.canParse(raw)) return raw;
+  if (!raw || !URL.canParse(raw)) throw new Error("DATABASE_URL is missing or is not a valid address.");
   const url = new URL(raw);
-  const defaults = { connection_limit: "8", connect_timeout: "8", pool_timeout: "30" };
-  for (const [name, value] of Object.entries(defaults)) {
-    if (!url.searchParams.has(name)) url.searchParams.set(name, value);
-  }
-  return url.toString();
+  const onVercel = Boolean(process.env.VERCEL);
+
+  return new PrismaMariaDb({
+    host: url.hostname,
+    port: Number(url.port) || 3306,
+    user: decodeURIComponent(url.username),
+    password: decodeURIComponent(url.password),
+    database: decodeURIComponent(url.pathname.slice(1)),
+    connectionLimit: Number(url.searchParams.get("connection_limit")) || (onVercel ? 3 : 5),
+    // Keep at 1: with 0 this driver never opens a connection at all.
+    minimumIdle: 1,
+    idleTimeout: 10, // seconds
+    connectTimeout: 8_000,
+    // When every place is taken, the driver keeps trying this long before a page fails.
+    acquireTimeout: 25_000,
+    ...(onVercel ? { sessionVariables: { wait_timeout: 20 } } : {}),
+  });
 }
 
 function createClient(): PrismaClient {
-  const client = new PrismaClient({
-    datasourceUrl: databaseUrl(),
+  return new PrismaClient({
+    adapter: createAdapter(),
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
     // The default 5 s is too short for a multi-step save on a remote database.
     // Approving a payment takes about 20 queries, each 0.2 to 0.4 seconds away on a slow day.
-    transactionOptions: { maxWait: 15_000, timeout: 60_000 },
+    transactionOptions: { maxWait: 26_000, timeout: 60_000 },
   });
-
-  // P1001 (server not reached) and "max_user_connections" (all places taken for a moment)
-  // mean no connection was opened, so the query never ran and is safe to repeat.
-  const retrying = client.$extends({
-    query: {
-      async $allOperations({ args, query }) {
-        for (let attempt = 1; ; attempt += 1) {
-          try {
-            return await query(args);
-          } catch (error) {
-            const code = (error as { code?: string; errorCode?: string }).code ?? (error as { errorCode?: string }).errorCode;
-            const full = String((error as Error).message).includes("max_user_connections");
-            if ((code !== "P1001" && !full) || attempt === (full ? 5 : 3)) throw error;
-            await new Promise((resolve) => setTimeout(resolve, (full ? 700 : 200) * attempt));
-          }
-        }
-      },
-    },
-  });
-  // Only behaviour changes, so callers keep the plain client type.
-  return retrying as unknown as PrismaClient;
 }
 
 export const prisma = globalForPrisma.prisma ?? createClient();
